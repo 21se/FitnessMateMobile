@@ -28,14 +28,6 @@ export type TPlateCalculation =
       hasMore: boolean;
     };
 
-type TSearchNode = {
-  index: number;
-  remaining: number;
-  counts: number[];
-  count: number;
-  minimumCount: number;
-};
-
 export function createDefaultPlateInventory(): TPlateInventory {
   return { 25: 2, 20: 2, 15: 2, 10: 2, 5: 2, 2.5: 2, 1.25: 2 };
 }
@@ -90,32 +82,34 @@ export function calculatePlateCombinations({
     maximumUnits,
     Math.floor((targetWeightKg - baseWeightKg) / unitKg + 1e-8),
   );
-  const minimumCounts: number[][] = Array.from({ length: weights.length + 1 }, () =>
-    Array<number>(targetUnits + 1).fill(Infinity),
+  const reachable: boolean[][] = Array.from({ length: weights.length + 1 }, () =>
+    Array<boolean>(targetUnits + 1).fill(false),
   );
-  minimumCounts[weights.length][0] = 0;
+  reachable[weights.length][0] = true;
 
   for (let index = weights.length - 1; index >= 0; index -= 1) {
-    for (let remaining = 0; remaining <= targetUnits; remaining += 1) {
-      const maximumCount = Math.min(available[index], Math.floor(remaining / weights[index]));
+    const remainingStock = Array<number>(targetUnits + 1).fill(-1);
 
-      for (let count = 0; count <= maximumCount; count += 1) {
-        minimumCounts[index][remaining] = Math.min(
-          minimumCounts[index][remaining],
-          count + minimumCounts[index + 1][remaining - count * weights[index]],
-        );
+    for (let remaining = 0; remaining <= targetUnits; remaining += 1) {
+      if (reachable[index + 1][remaining]) {
+        remainingStock[remaining] = available[index];
+      } else if (remaining >= weights[index] && remainingStock[remaining - weights[index]] > 0) {
+        remainingStock[remaining] = remainingStock[remaining - weights[index]] - 1;
       }
+
+      // Reusing a reachable smaller sum consumes one plate of this denomination.
+      // This bounded suffix table takes O(denominations * target units), not O(stock).
+      reachable[index][remaining] = remainingStock[remaining] >= 0;
     }
   }
 
   let reachableUnits = targetUnits;
-  let combinations = findCombinations(reachableUnits, balanced, weights, available, minimumCounts);
 
-  while (combinations.length === 0) {
+  while (!reachable[0][reachableUnits]) {
     reachableUnits -= 1;
-    combinations = findCombinations(reachableUnits, balanced, weights, available, minimumCounts);
   }
 
+  const combinations = findCombinations(reachableUnits, balanced, weights, available, reachable);
   const totalWeightKg = baseWeightKg + reachableUnits * unitKg;
   const differenceKg = Math.max(0, targetWeightKg - totalWeightKg);
 
@@ -123,7 +117,7 @@ export function calculatePlateCombinations({
     status: differenceKg < 1e-6 ? 'exact' : 'closest',
     totalWeightKg,
     differenceKg,
-    combinations: selectDiverseCombinations(combinations),
+    combinations: combinations.slice(0, MAX_PLATE_COMBINATIONS),
     hasMore: combinations.length > MAX_PLATE_COMBINATIONS,
   };
 }
@@ -133,195 +127,52 @@ function findCombinations(
   balanced: boolean,
   weights: number[],
   available: number[],
-  minimumCounts: number[][],
+  reachable: boolean[][],
 ): TPlateCombination[] {
-  const frontier: TSearchNode[] = [];
   const combinations: TPlateCombination[] = [];
   const sides = balanced ? 2 : 1;
-  const initialMinimum = minimumCounts[0][units];
-
-  if (!Number.isFinite(initialMinimum)) {
-    return [];
-  }
-
-  pushNode(frontier, {
-    index: 0,
-    remaining: units,
-    counts: [],
-    count: 0,
-    minimumCount: initialMinimum,
-  });
-
-  // Each node describes one side in balanced mode, or the whole load otherwise.
-  // The exact suffix minimum keeps sets ordered by their total plate count.
-  // Examine the entire fifth-result count tier so heap traversal cannot decide which
-  // equally compact sets are shown. One extra feasible set establishes truncation.
-  while (
-    frontier.length > 0 &&
-    (combinations.length <= MAX_PLATE_COMBINATIONS ||
-      frontier[0].minimumCount * sides <= combinations[MAX_PLATE_COMBINATIONS - 1].plateCount)
-  ) {
-    const node = popNode(frontier);
-
-    if (node.index === weights.length) {
+  const counts: number[] = [];
+  const visit = (index: number, remaining: number, plateCount: number) => {
+    if (index === weights.length) {
       combinations.push({
-        plates: toLoads(node.counts.map((count) => count * sides)),
-        left: toLoads(node.counts),
-        right: balanced ? toLoads(node.counts) : [],
-        plateCount: node.count * sides,
+        plates: toLoads(counts.map((count) => count * sides)),
+        left: toLoads(counts),
+        right: balanced ? toLoads(counts) : [],
+        plateCount: plateCount * sides,
       });
 
-      continue;
+      return;
     }
 
-    const maximumCount = Math.min(
-      available[node.index],
-      Math.floor(node.remaining / weights[node.index]),
-    );
+    const maximumCount = Math.min(available[index], Math.floor(remaining / weights[index]));
 
-    for (let count = 0; count <= maximumCount; count += 1) {
-      const remaining = node.remaining - count * weights[node.index];
-      const completionCount = minimumCounts[node.index + 1][remaining];
+    // Descending counts at descending weights enumerate the exact lexicographic
+    // maximum (n25, n20, n15, n10, n5, n2.5, n1.25). A large plate is used only
+    // when the suffix can still complete the selected target weight exactly.
+    for (let count = maximumCount; count >= 0; count -= 1) {
+      const suffixUnits = remaining - count * weights[index];
 
-      if (Number.isFinite(completionCount)) {
-        pushNode(frontier, {
-          index: node.index + 1,
-          remaining,
-          counts: [...node.counts, count],
-          count: node.count + count,
-          minimumCount: node.count + count + completionCount,
-        });
+      if (!reachable[index + 1][suffixUnits]) {
+        continue;
+      }
+
+      counts.push(count);
+      visit(index + 1, suffixUnits, plateCount + count);
+      counts.pop();
+
+      // A sixth distinct set is enough to report truncation accurately.
+      if (combinations.length > MAX_PLATE_COMBINATIONS) {
+        return;
       }
     }
-  }
+  };
+  visit(0, units, 0);
 
   return combinations;
-}
-
-function selectDiverseCombinations(combinations: TPlateCombination[]): TPlateCombination[] {
-  const candidates = combinations.map((combination) => ({
-    combination,
-    denominationCount: combination.plates.length,
-    counts: PLATE_WEIGHTS_KG.map(
-      (weight) => combination.plates.find((plate) => plate.weightKg === weight)?.count ?? 0,
-    ),
-  }));
-  candidates.sort((left, right) => {
-    const priorityDifference =
-      left.combination.plateCount - right.combination.plateCount ||
-      left.denominationCount - right.denominationCount;
-
-    if (priorityDifference !== 0) {
-      return priorityDifference;
-    }
-
-    for (let index = 0; index < PLATE_WEIGHTS_KG.length; index += 1) {
-      if (left.counts[index] !== right.counts[index]) {
-        return right.counts[index] - left.counts[index];
-      }
-    }
-
-    return 0;
-  });
-  const selected: typeof candidates = [];
-
-  while (selected.length < MAX_PLATE_COMBINATIONS && candidates.length > 0) {
-    const priority = candidates[0];
-    let bestIndex = 0;
-    let bestNearestDistance = -1;
-    let bestTotalDistance = -1;
-
-    for (let index = 0; index < candidates.length; index += 1) {
-      const candidate = candidates[index];
-
-      // Fewer plates come first, then fewer denominations.
-      // Variety only decides between sets that are equally practical to load.
-      if (
-        candidate.combination.plateCount !== priority.combination.plateCount ||
-        candidate.denominationCount !== priority.denominationCount
-      ) {
-        break;
-      }
-
-      // Replacing more individual plates makes a materially different loading. The
-      // closest shown option is decisive; overall distance breaks remaining ties.
-      const distances = selected.map(({ counts }) =>
-        counts.reduce(
-          (total, count, weightIndex) => total + Math.abs(count - candidate.counts[weightIndex]),
-          0,
-        ),
-      );
-      const nearestDistance = distances.length > 0 ? Math.min(...distances) : 0;
-      const totalDistance = distances.reduce((total, distance) => total + distance, 0);
-
-      if (
-        nearestDistance > bestNearestDistance ||
-        (nearestDistance === bestNearestDistance && totalDistance > bestTotalDistance)
-      ) {
-        bestIndex = index;
-        bestNearestDistance = nearestDistance;
-        bestTotalDistance = totalDistance;
-      }
-    }
-
-    selected.push(candidates.splice(bestIndex, 1)[0]);
-  }
-
-  return selected.map(({ combination }) => combination);
 }
 
 function toLoads(counts: number[]): TPlateLoad[] {
   return PLATE_WEIGHTS_KG.flatMap((weightKg, index) =>
     counts[index] > 0 ? [{ weightKg, count: counts[index] }] : [],
   );
-}
-
-function compareNodes(left: TSearchNode, right: TSearchNode) {
-  return left.minimumCount - right.minimumCount || right.index - left.index;
-}
-
-function pushNode(heap: TSearchNode[], node: TSearchNode) {
-  heap.push(node);
-  let index = heap.length - 1;
-
-  while (index > 0) {
-    const parent = Math.floor((index - 1) / 2);
-
-    if (compareNodes(heap[parent], node) <= 0) {
-      break;
-    }
-
-    heap[index] = heap[parent];
-    index = parent;
-  }
-
-  heap[index] = node;
-}
-
-function popNode(heap: TSearchNode[]): TSearchNode {
-  const first = heap[0];
-  const last = heap.pop()!;
-
-  if (heap.length === 0) {
-    return first;
-  }
-
-  let index = 0;
-
-  while (index * 2 + 1 < heap.length) {
-    const left = index * 2 + 1;
-    const right = left + 1;
-    const child = right < heap.length && compareNodes(heap[right], heap[left]) < 0 ? right : left;
-
-    if (compareNodes(last, heap[child]) <= 0) {
-      break;
-    }
-
-    heap[index] = heap[child];
-    index = child;
-  }
-
-  heap[index] = last;
-
-  return first;
 }

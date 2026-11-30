@@ -31,7 +31,7 @@ describe('PlateCalculatorScreen', () => {
     expect(view.getByText('Available')).toBeTruthy();
     expect(view.getByLabelText('Target weight is available.')).toBeTruthy();
     expect(view.getAllByText(/Option \d+ · plates:/)).toHaveLength(2);
-    expect(view.getByText('2 options · fewest plates first')).toBeTruthy();
+    expect(view.getByText('2 options · heavier plates first')).toBeTruthy();
     expect(view.getByText('Each side: 1 × 20 kg')).toBeTruthy();
     expect(view.getByText('Each side: 1 × 15 kg + 1 × 5 kg')).toBeTruthy();
   });
@@ -60,7 +60,7 @@ describe('PlateCalculatorScreen', () => {
     expect(view.getByText('1 × 5 kg + 2 × 2.5 kg')).toBeTruthy();
   });
 
-  it('shows five options from the fewest matching plates when enough stock is available', async () => {
+  it('shows five matching options with heavier plates first when enough stock is available', async () => {
     const view = await render(<PlateCalculatorScreen />);
     await fireEvent.press(view.getByRole('button', { name: 'Available plates' }));
 
@@ -71,10 +71,15 @@ describe('PlateCalculatorScreen', () => {
     await fireEvent.changeText(view.getByLabelText('Total weight (kg)'), '120');
     await fireEvent.press(view.getByRole('button', { name: 'Available plates' }));
     expect(view.getAllByText(/Option \d+ · plates:/)).toHaveLength(5);
-    expect(view.getByText('5 distinct options · fewest plates first')).toBeTruthy();
+    expect(view.getByText('5 distinct options · heavier plates first')).toBeTruthy();
     expect(view.getByText('Option 1 · plates: 4')).toBeTruthy();
     expect(view.getByText('Each side: 2 × 25 kg')).toBeTruthy();
     expect(view.queryByText(/plates: 5$/)).toBeNull();
+
+    await fireEvent.changeText(view.getByLabelText('Total weight (kg)'), '100');
+    const loading = view.getAllByText(/^Each side:/);
+    expect(loading[0]).toHaveTextContent('Each side: 1 × 25 kg + 1 × 15 kg');
+    expect(view.queryByText('Each side: 2 × 20 kg')).toBeNull();
   });
 
   it('converts requested and assembled weights to pounds while keeping plate denominations in kg', async () => {

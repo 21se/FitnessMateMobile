@@ -11,7 +11,7 @@ function inventory(overrides: Partial<TPlateInventory> = {}): TPlateInventory {
 }
 
 describe('calculatePlateCombinations', () => {
-  it('returns several distinct combinations, ordered by the fewest plates', () => {
+  it('returns distinct combinations using the heaviest denominations first', () => {
     const result = calculatePlateCombinations({
       targetWeightKg: 40,
       baseWeightKg: 20,
@@ -27,14 +27,21 @@ describe('calculatePlateCombinations', () => {
 
     expect(result.combinations.length).toBeGreaterThan(2);
     expect(result.combinations[0].plates).toEqual([{ weightKg: 10, count: 2 }]);
-    const counts = result.combinations.map((combination) => combination.plateCount);
-    expect(counts).toEqual([...counts].sort((a, b) => a - b));
+    expect(result.combinations.map(({ plates }) => plates)).toEqual([
+      [{ weightKg: 10, count: 2 }],
+      [{ weightKg: 5, count: 4 }],
+      [
+        { weightKg: 5, count: 2 },
+        { weightKg: 2.5, count: 4 },
+      ],
+      [{ weightKg: 2.5, count: 8 }],
+    ]);
     expect(
       new Set(result.combinations.map((combination) => JSON.stringify(combination.plates))).size,
     ).toBe(result.combinations.length);
   });
 
-  it('shows the most different equally compact loading before small variations', () => {
+  it('exhausts heavier-plate alternatives before a uniform lighter set', () => {
     const result = calculatePlateCombinations({
       targetWeightKg: 100,
       baseWeightKg: 0,
@@ -46,11 +53,13 @@ describe('calculatePlateCombinations', () => {
       throw new Error('Expected a valid result');
     }
 
-    // Keep the four-plate optimum first. Among five-plate alternatives, replacing
-    // every 25 kg plate is more useful than showing another mostly identical set.
     expect(result.combinations[0].plates).toEqual([{ weightKg: 25, count: 4 }]);
-    expect(result.combinations[1].plates).toEqual([{ weightKg: 20, count: 5 }]);
-    expect(result.combinations.map(({ plateCount }) => plateCount)).toEqual([4, 5, 5, 5, 5]);
+    expect(result.combinations[1].plates).toEqual([
+      { weightKg: 25, count: 3 },
+      { weightKg: 20, count: 1 },
+      { weightKg: 5, count: 1 },
+    ]);
+    expect(result.combinations.every(({ plates }) => plates[0].count >= 3)).toBe(true);
     expect(result.hasMore).toBe(true);
     expect(
       calculatePlateCombinations({
@@ -62,34 +71,35 @@ describe('calculatePlateCombinations', () => {
     ).toEqual(result);
   });
 
-  it('prefers matching denominations after minimizing the number of plates', () => {
-    const result = calculatePlateCombinations({
-      targetWeightKg: 60,
-      baseWeightKg: 0,
-      inventory: inventory({ 25: 2, 20: 3, 15: 4, 10: 6 }),
-      balanced: false,
-    });
+  it.each([false, true])(
+    'prefers heavier plates even over a smaller plate count (balanced=%s)',
+    (balanced) => {
+      const sides = balanced ? 2 : 1;
+      const result = calculatePlateCombinations({
+        targetWeightKg: 40 * sides,
+        baseWeightKg: 0,
+        inventory: inventory({ 25: sides, 20: 2 * sides, 5: 3 * sides }),
+        balanced,
+      });
 
-    if (result.status === 'invalid') {
-      throw new Error('Expected a valid result');
-    }
+      if (result.status === 'invalid') {
+        throw new Error('Expected a valid result');
+      }
 
-    expect(result.combinations.slice(0, 4).map(({ plates }) => plates)).toEqual([
-      [{ weightKg: 20, count: 3 }],
-      [
-        { weightKg: 25, count: 2 },
-        { weightKg: 10, count: 1 },
-      ],
-      [
-        { weightKg: 25, count: 1 },
-        { weightKg: 20, count: 1 },
-        { weightKg: 15, count: 1 },
-      ],
-      [{ weightKg: 15, count: 4 }],
-    ]);
-    // A mixed three-plate set still precedes a uniform four-plate set.
-    expect(result.combinations.map(({ plateCount }) => plateCount)).toEqual([3, 3, 3, 4, 4]);
-  });
+      expect(result.combinations.map(({ plates }) => plates)).toEqual([
+        [
+          { weightKg: 25, count: sides },
+          { weightKg: 5, count: 3 * sides },
+        ],
+        [{ weightKg: 20, count: 2 * sides }],
+      ]);
+      expect(result.combinations.map(({ plateCount }) => plateCount)).toEqual([
+        4 * sides,
+        2 * sides,
+      ]);
+      expect(result.hasMore).toBe(false);
+    },
+  );
 
   it('requires identical plates on each side even when asymmetric sets have equal mass', () => {
     const result = calculatePlateCombinations({
@@ -111,6 +121,38 @@ describe('calculatePlateCombinations', () => {
     ]);
     expect(result.combinations[0].left).toEqual(result.combinations[0].right);
     expect(result.combinations[0].plateCount).toBe(4);
+  });
+
+  it('uses the available 25 kg pair before a lower-count 20 kg and 15 kg loading', () => {
+    const result = calculatePlateCombinations({
+      targetWeightKg: 90,
+      baseWeightKg: 20,
+      inventory: inventory({ 25: 2, 20: 2, 15: 2, 2.5: 8 }),
+      balanced: true,
+    });
+
+    if (result.status === 'invalid') {
+      throw new Error('Expected a valid result');
+    }
+
+    expect(
+      result.combinations.slice(0, 2).map(({ left, plateCount }) => ({ left, plateCount })),
+    ).toEqual([
+      {
+        left: [
+          { weightKg: 25, count: 1 },
+          { weightKg: 2.5, count: 4 },
+        ],
+        plateCount: 10,
+      },
+      {
+        left: [
+          { weightKg: 20, count: 1 },
+          { weightKg: 15, count: 1 },
+        ],
+        plateCount: 4,
+      },
+    ]);
   });
 
   it('loads 120 kg with a 20 kg bar using two 25 kg plates per side and no odd-count options', () => {
@@ -138,6 +180,27 @@ describe('calculatePlateCombinations', () => {
       expect(combination.left).toEqual(combination.right);
       expect(combination.plateCount % 2).toBe(0);
     }
+  });
+
+  it('treats inventory as the total stock instead of duplicating scarce heavy plates', () => {
+    const result = calculatePlateCombinations({
+      targetWeightKg: 120,
+      baseWeightKg: 20,
+      inventory: inventory({ 25: 2, 20: 4, 15: 4, 10: 4 }),
+      balanced: true,
+    });
+
+    if (result.status === 'invalid') {
+      throw new Error('Expected a valid result');
+    }
+
+    expect(result.status).toBe('exact');
+    expect(result.combinations[0].left).toEqual([
+      { weightKg: 25, count: 1 },
+      { weightKg: 15, count: 1 },
+      { weightKg: 10, count: 1 },
+    ]);
+    expect(result.combinations[0].plates.find(({ weightKg }) => weightKg === 25)?.count).toBe(2);
   });
 
   it('returns one matching-side set without mirrored or alternative side partitions', () => {
@@ -304,101 +367,84 @@ describe('calculatePlateCombinations', () => {
     }
   });
 
-  it('matches exhaustive paired sets, minimum plate counts, matching denominations and diversity', () => {
-    const available = inventory({ 10: 3, 5: 5, 2.5: 5, 1.25: 3 });
-    const reachable = new Map<number, Map<string, number>>();
-    const enumerate = (index: number, weight: number, count: number, totalCounts: number[]) => {
-      if (index === PLATE_WEIGHTS_KG.length) {
-        const sets = reachable.get(weight) ?? new Map();
-        sets.set(totalCounts.join(','), count);
-        reachable.set(weight, sets);
+  it.each([false, true])(
+    'matches exhaustive feasible sets in descending lexicographic order (balanced=%s)',
+    (balanced) => {
+      const available = inventory({ 25: 2, 20: 2, 15: 2, 10: 3, 5: 3, 2.5: 3, 1.25: 3 });
+      const sides = balanced ? 2 : 1;
+      const reachable = new Map<number, number[][]>();
+      const enumerate = (index: number, weight: number, totalCounts: number[]) => {
+        if (index === PLATE_WEIGHTS_KG.length) {
+          const sets = reachable.get(weight) ?? [];
+          sets.push(totalCounts);
+          reachable.set(weight, sets);
 
-        return;
-      }
+          return;
+        }
 
-      const denomination = PLATE_WEIGHTS_KG[index];
+        const denomination = PLATE_WEIGHTS_KG[index];
 
-      for (let pairs = 0; pairs * 2 <= available[denomination]; pairs += 1) {
-        enumerate(index + 1, weight + pairs * 2 * denomination, count + pairs * 2, [
-          ...totalCounts,
-          pairs * 2,
-        ]);
-      }
-    };
-    enumerate(0, 0, 0, []);
+        for (let count = 0; count * sides <= available[denomination]; count += 1) {
+          enumerate(index + 1, weight + count * sides * denomination, [
+            ...totalCounts,
+            count * sides,
+          ]);
+        }
+      };
+      enumerate(0, 0, []);
 
-    for (let target = 0; target <= 60; target += 1.25) {
-      const result = calculatePlateCombinations({
-        targetWeightKg: target,
-        baseWeightKg: 0,
-        inventory: available,
-        balanced: true,
-      });
+      for (let target = 0; target <= 200; target += 1.25) {
+        const result = calculatePlateCombinations({
+          targetWeightKg: target,
+          baseWeightKg: 0,
+          inventory: available,
+          balanced,
+        });
 
-      if (result.status === 'invalid') {
-        throw new Error('Expected a valid result');
-      }
+        if (result.status === 'invalid') {
+          throw new Error('Expected a valid result');
+        }
 
-      const bestWeight = Math.max(
-        ...Array.from(reachable.keys()).filter((weight) => weight <= target),
-      );
-      expect(result.totalWeightKg).toBe(bestWeight);
-      const distinctSets = reachable.get(bestWeight)!;
-      expect(result.hasMore).toBe(distinctSets.size > 5);
-      expect(result.combinations).toHaveLength(Math.min(5, distinctSets.size));
-      const counts = result.combinations.map((combination) => combination.plateCount);
-      const bestCounts = Array.from(distinctSets.values())
-        .sort((a, b) => a - b)
-        .slice(0, 5);
-      expect(counts).toEqual(bestCounts);
-      const keys = result.combinations.map((combination) =>
-        PLATE_WEIGHTS_KG.map(
-          (weight) => combination.plates.find((plate) => plate.weightKg === weight)?.count ?? 0,
-        ).join(','),
-      );
-      expect(new Set(keys).size).toBe(keys.length);
-
-      for (const [index, combination] of result.combinations.entries()) {
-        expect(distinctSets.has(keys[index])).toBe(true);
-        expect(combination.left).toEqual(combination.right);
-        expect(combination.plateCount % 2).toBe(0);
-        const previousKeys = keys.slice(0, index);
-        const denominationCount = (key: string) =>
-          key.split(',').filter((count) => Number(count) > 0).length;
-        const equallyCompactSets = Array.from(distinctSets).filter(
-          ([key, count]) => count === combination.plateCount && !previousKeys.includes(key),
+        const bestWeight = Math.max(
+          ...Array.from(reachable.keys()).filter((weight) => weight <= target),
         );
-        const fewestDenominations = Math.min(
-          ...equallyCompactSets.map(([key]) => denominationCount(key)),
+        expect(result.totalWeightKg).toBe(bestWeight);
+        const distinctSets = reachable.get(bestWeight)!;
+        const expectedCounts = [...distinctSets]
+          .sort((left, right) => {
+            for (let index = 0; index < PLATE_WEIGHTS_KG.length; index += 1) {
+              if (left[index] !== right[index]) {
+                return right[index] - left[index];
+              }
+            }
+
+            return 0;
+          })
+          .slice(0, MAX_PLATE_COMBINATIONS);
+        expect(result.hasMore).toBe(distinctSets.length > MAX_PLATE_COMBINATIONS);
+        const actualCounts = result.combinations.map((combination) =>
+          PLATE_WEIGHTS_KG.map(
+            (weight) => combination.plates.find((plate) => plate.weightKg === weight)?.count ?? 0,
+          ),
         );
-        expect(combination.plates.length).toBe(fewestDenominations);
-        const homogeneousSets = equallyCompactSets.filter(
-          ([key]) => denominationCount(key) === fewestDenominations,
+        expect(actualCounts).toEqual(expectedCounts);
+        expect(new Set(actualCounts.map((counts) => counts.join(','))).size).toBe(
+          actualCounts.length,
         );
 
-        if (index > 0) {
-          const replacementDistance = (left: string, right: string) => {
-            const rightCounts = right.split(',').map(Number);
+        for (const combination of result.combinations) {
+          if (balanced) {
+            expect(combination.left).toEqual(combination.right);
+            expect(combination.plateCount % 2).toBe(0);
+          }
 
-            return left
-              .split(',')
-              .map(Number)
-              .reduce(
-                (total, count, weightIndex) => total + Math.abs(count - rightCounts[weightIndex]),
-                0,
-              );
-          };
-          const nearestShownDistance = (key: string) =>
-            Math.min(...previousKeys.map((previous) => replacementDistance(key, previous)));
-          // Compare against the entire count/denomination tier, not only the first
-          // few sets discovered by the best-first search.
-          expect(nearestShownDistance(keys[index])).toBe(
-            Math.max(...homogeneousSets.map(([key]) => nearestShownDistance(key))),
+          expect(combination.plates.reduce((total, plate) => total + plate.count, 0)).toBe(
+            combination.plateCount,
           );
         }
       }
-    }
-  });
+    },
+  );
   it.each([
     { targetWeightKg: NaN, baseWeightKg: 0, inventory: inventory(), reason: 'weight' },
     { targetWeightKg: -1, baseWeightKg: 0, inventory: inventory(), reason: 'weight' },
