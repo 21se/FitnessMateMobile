@@ -200,6 +200,8 @@ npx eas-cli@latest build -p android --profile production
 
 После завершения скачать `.aab` по ссылке EAS.
 
+Магазин формирует из AAB APK для конкретного устройства: пользователю доставляются библиотеки подходящей архитектуры. Для уменьшения размера загрузки при сохранении поддержки разных архитектур используйте этот профиль.
+
 Для публикации AAB затем потребуется подготовить сертификат ключа загрузки и подпись приложения по официальной инструкции RuStore. Для этого может понадобиться Java 11 или новее и доступ к Android keystore.
 
 ### 5.3. Рекомендуемый отдельный APK-профиль RuStore
@@ -241,6 +243,42 @@ npx eas-cli@latest build -p android --profile rustore
 - текст «Что нового?»;
 - результат тестирования;
 - статус модерации.
+
+### 5.5. Компактный APK для проверки
+
+Профиль `preview-arm64` в `eas.json` наследует `preview` и собирает release APK только для `arm64-v8a`:
+
+```powershell
+npx eas-cli@latest build -p android --profile preview-arm64
+```
+
+Такой APK устанавливается только на устройства с поддержкой ARM64. Обычный профиль `preview` остаётся универсальным; `production` по-прежнему создаёт AAB. Назначение preview-сборок — внутренняя проверка, публикация описана в разделе 5.3.
+
+Локальная сборка в Windows, из корня проекта:
+
+```powershell
+npm ci
+npx expo prebuild --platform android --no-install
+cd android
+.\gradlew.bat :app:assembleRelease -PreactNativeArchitectures=arm64-v8a
+```
+
+Результат: `android/app/build/outputs/apk/release/app-release.apk`. Metro не требуется. Текущая локальная Gradle-конфигурация использует debug-сертификат даже для release: этот APK предназначен для проверки. Для магазина используйте постоянный release-ключ из раздела 3.
+
+Настройки находятся в [plugins/with-android-size-optimizations.js](plugins/with-android-size-optimizations.js) и применяются при prebuild:
+
+- `android.enableMinifyInReleaseBuilds=true` и `proguard-android-optimize.txt` включают R8;
+- `android.enableShrinkResourcesInReleaseBuilds=true` удаляет неиспользуемые ресурсы;
+- `android.enableBundleCompression=true` сжимает JS bundle;
+- `expo.useLegacyPackaging=true` сжимает нативные библиотеки в APK;
+- `expo.gif.enabled`, `expo.webp.enabled` и `expo.webp.animated` выключены, дополнительные декодеры не подключаются;
+- `resourceConfigurations` сохраняет переводы Android-библиотек для `en` и `ru`; при добавлении языка в приложение обновите этот список.
+
+В плагине `expo-sqlite` в `app.json` задано `android.enableFTS: false`: неиспользуемые FTS4/FTS5 не компилируются. Обычные таблицы SQLite и WAL остаются совместимыми, миграция данных не требуется.
+
+Неиспользуемые `expo-image`, `expo-device` и `expo-web-browser` удалены из зависимостей. Прямые правки сгенерированного `android/` не заменяют config plugin.
+
+Размер APK и размер установленного приложения различаются. Сжатые нативные библиотеки распаковываются при установке и могут увеличить занимаемое место; сжатый JS bundle требует распаковки при запуске. После оптимизации отдельно проверьте запуск release-сборки и сценарии из раздела 4.3, включая уведомления таймера отдыха.
 
 ## 6. Проверить готовый APK перед публикацией
 

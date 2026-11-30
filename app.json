@@ -44,7 +44,14 @@
           "imageWidth": 76
         }
       ],
-      "expo-sqlite",
+      [
+        "expo-sqlite",
+        {
+          "android": {
+            "enableFTS": false
+          }
+        }
+      ],
       "expo-localization",
       [
         "expo-notifications",
@@ -56,7 +63,7 @@
       "expo-sharing",
       "expo-status-bar",
       "expo-secure-store",
-      "expo-web-browser"
+      "./plugins/with-android-size-optimizations"
     ],
     "experiments": {
       "typedRoutes": true,
