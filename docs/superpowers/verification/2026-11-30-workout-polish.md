@@ -16,7 +16,9 @@
 
 Активный отдых обслуживает foreground service типа `specialUse`. На короткий период отдыха (максимум 600 секунд и 5 секунд запаса) удерживается partial wake lock, callback Android завершает таймер независимо от фонового JavaScript и блокировки экрана. Wake lock и callbacks освобождаются при остановке. AlarmManager используется как резерв после завершения процесса; неточный alarm больше не является единственным механизмом завершения.
 
-Системное уведомление использует штатный chronometer с обратным отсчётом до того же срока, что и панель тренировки. Для Android 16 запрошена promotion в Live Updates, без custom RemoteViews. На остальных Android остаётся обычное уведомление с chronometer. Сигнал завершения имеет отдельные ID и канал высокой важности со звуком и вибрацией; поэтому он не зависит от promotion и foreground handler Expo.
+Системное уведомление использует стандартный Android-шаблон: `MM:SS` в основной строке заголовка, название таймера в `subText` системной верхней строки. Существующий нативный callback обновляет заголовок раз в секунду; перед обновлением проверяются актуальный deadline и наличие карточки, поэтому скрытое пользователем уведомление не появляется заново. Отдельный системный chronometer и timestamp в верхней строке отключены, чтобы отсчёт не дублировался.
+
+Для Android 16 запрошена promotion в Live Updates, без custom RemoteViews. То же значение `MM:SS` передаётся через `setShortCriticalText()` для системного chip. На остальных Android остаётся обычное уведомление с обновляемым заголовком. Точная позиция подписи внутри верхней строки зависит от прошивки. Сигнал завершения имеет отдельные ID и канал высокой важности со звуком и вибрацией; поэтому он не зависит от promotion и foreground handler Expo.
 
 `−30` и `+30 сек` перепланируют фактический срок; границы остатка — 0–600 секунд. При уменьшении до нуля завершение публикуется сразу. Сохранённая настройка стандартного отдыха не меняется от этих кнопок. Следующий завершённый подход читает текущую настройку длительности (регрессия 180 → 240 секунд покрыта).
 
@@ -26,11 +28,11 @@ Android может отключить promotion для приложения. П�
 
 ## Проверки на физическом телефоне
 
-На SDK 36 выполнен изолированный instrumentation test: отдельный пакет `ru.fitnessmate.resttimer.test` не обращается к FitnessMate и его базе. За 3,455 секунды проверены двухсекундный нативный отсчёт, chronometer, пригодность уведомления для promotion, публикация completion, его звуковой канал и настоящая кнопка остановки через PendingIntent. Результат: `OK (1 test)`.
+На SDK 36 выполнен изолированный instrumentation test: отдельный пакет `ru.fitnessmate.resttimer.test` не обращается к FitnessMate и его базе. За 4,571 секунды проверены четырёхсекундный нативный таймер, фактическое уменьшение `MM:SS` в заголовке, подпись в верхней строке, отсутствие дублирующего chronometer, `shortCriticalText` и пригодность уведомления для promotion, публикация completion, его звуковой канал и настоящая кнопка остановки через PendingIntent. Результат: `OK (1 test)`.
 
 В этом тестовом пакете система вернула `Live Updates: allowed=false, promoted=false`; completion и остановка всё равно прошли. Это подтверждает независимость обычных уведомлений от Live Updates. Фактический вид островка определяется прошивкой и системным разрешением; его визуальная проверка не проводилась. Тестовый APK удалён после проверки.
 
-Host: 9 Kotlin tests успешно на Robolectric SDK 35 / JDK 17, включая точный deadline callback и освобождение wake lock. Production SDK 36 и JDK 17 не изменялись. Новые JDK не скачивались.
+Host: 13 Kotlin tests успешно на Robolectric SDK 35 / JDK 17, включая секундное обновление заголовка, границы округления `MM:SS`, отсутствие дублирующего chronometer, защиту от повторного показа скрытой карточки, точный deadline callback и освобождение wake lock. Production SDK 36 и JDK 17 не изменялись. Новые JDK не скачивались.
 
 Полный JavaScript-набор: 42 набора / 187 тестов успешно. TypeScript — успешно. ESLint — без ошибок с двумя прежними предупреждениями в report-generator.test.ts. Prettier изменённых файлов и git diff --check — успешно. Общий `npm run check` имеет прежние нарушения Prettier в двух неизменённых файлах (progress.tsx и program-editor-screen.tsx); остальные команды выполнены отдельно. Expo Doctor — 20/21, замечание о рекомендованных патчах Expo.
 
@@ -41,6 +43,7 @@ Android debug assembly успешно для x86_64 (сборочная пров
 ## Источники
 
 - [Android Live Updates и условия promotion](https://developer.android.com/develop/ui/compose/notifications/live-update).
-- [NotificationManager: canPostPromotedNotifications](https://developer.android.com/reference/android/app/NotificationManager#canPostPromotedNotifications()).
+- [Android Notification.Builder: title, subText и shortCriticalText](https://developer.android.com/reference/android/app/Notification.Builder).
+- [NotificationManager: canPostPromotedNotifications](<https://developer.android.com/reference/android/app/NotificationManager#canPostPromotedNotifications()>).
 - [Планирование alarms и ограничения неточного времени](https://developer.android.com/develop/background-work/services/alarms).
 - [Типы foreground service](https://developer.android.com/develop/background-work/services/fgs/service-types).

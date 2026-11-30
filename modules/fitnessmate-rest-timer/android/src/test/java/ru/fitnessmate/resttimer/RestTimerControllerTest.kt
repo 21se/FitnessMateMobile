@@ -47,25 +47,97 @@ class RestTimerControllerTest {
   }
 
   @Test
-  fun activeNotificationProvidesNativeCountdownAndPublicPromotedContentWithoutBlockingDismissalOnAndroid15() {
+  fun activeNotificationPutsCountdownInTitleAndRestLabelInHeaderWithoutADuplicateClock() {
     val deadline = ShadowSystem.currentTimeMillis() + 30_000L
     RestTimerController.start(context, deadline.toDouble(), copy)
 
     val notification = RestTimerController.activeNotification(context)
 
     assertEquals(deadline, notification.`when`)
-    assertTrue(notification.extras.getBoolean(Notification.EXTRA_SHOW_WHEN))
-    assertTrue(notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
-    assertTrue(notification.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+    assertFalse(notification.extras.getBoolean(Notification.EXTRA_SHOW_WHEN))
+    assertFalse(notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+    assertFalse(notification.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
     assertFalse(notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
     assertEquals(Notification.VISIBILITY_PUBLIC, notification.visibility)
     assertEquals(Notification.CATEGORY_STOPWATCH, notification.category)
     assertTrue(notification.extras.getBoolean("android.requestPromotedOngoing"))
     assertEquals(deadline, notification.extras.getLong("fitnessmate.endsAt"))
     assertEquals("restTimerActive", notification.extras.getString("fitnessmate.kind"))
-    assertEquals("Synthetic rest timer", notification.extras.getCharSequence(Notification.EXTRA_TITLE))
+    assertEquals("00:30", notification.extras.getCharSequence(Notification.EXTRA_TITLE))
+    assertEquals("Synthetic rest timer", notification.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+    assertEquals("Rest until 12:00", notification.extras.getCharSequence(Notification.EXTRA_TEXT))
+    assertTrue(notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
     assertEquals("Stop rest", notification.actions.single().title)
     assertEquals(RestTimerController.STOP, shadowOf(notification.actions.single().actionIntent).savedIntent.action)
+  }
+
+  @Test
+  fun countdownTitleRoundsUpSecondsAndHandlesMinuteBoundariesAndExpiredDeadlines() {
+    val now = ShadowSystem.currentTimeMillis()
+    val cases = listOf(
+      600_000L to "10:00",
+      60_001L to "01:01",
+      60_000L to "01:00",
+      59_001L to "01:00",
+      1_000L to "00:01",
+      1L to "00:01",
+      0L to "00:00",
+      -1L to "00:00"
+    )
+
+    for ((remaining, expected) in cases) {
+      RestTimerController.preferences(context).edit()
+        .putLong(RestTimerController.DEADLINE_KEY, now + remaining)
+        .putString("title", "Synthetic rest timer")
+        .commit()
+
+      val notification = RestTimerController.activeNotification(context)
+
+      assertEquals("Remaining milliseconds: $remaining", expected,
+        notification.extras.getCharSequence(Notification.EXTRA_TITLE))
+      assertEquals("Synthetic rest timer", notification.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+    }
+  }
+
+  @Test
+  fun staleRefreshCannotReplaceTheDisplayedCountdownOfANewerRest() {
+    val oldDeadline = ShadowSystem.currentTimeMillis() + 30_000L
+    val replacementDeadline = ShadowSystem.currentTimeMillis() + 60_000L
+    RestTimerController.start(context, oldDeadline.toDouble(), copy)
+    RestTimerController.start(context, replacementDeadline.toDouble(), copy)
+    notifications.notify(RestTimerController.ACTIVE_ID, RestTimerController.activeNotification(context))
+
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+    RestTimerController.refreshActiveNotification(context, oldDeadline)
+
+    val beforeCurrentRefresh = shadowOf(notifications).getNotification(RestTimerController.ACTIVE_ID)
+    assertEquals("01:00", beforeCurrentRefresh.extras.getCharSequence(Notification.EXTRA_TITLE))
+    assertEquals(replacementDeadline, beforeCurrentRefresh.`when`)
+
+    RestTimerController.refreshActiveNotification(context, replacementDeadline)
+
+    val refreshed = shadowOf(notifications).getNotification(RestTimerController.ACTIVE_ID)
+    assertEquals("00:59", refreshed.extras.getCharSequence(Notification.EXTRA_TITLE))
+    assertEquals(replacementDeadline, RestTimerController.deadline(context))
+  }
+
+  @Test
+  fun refreshingAfterDismissalDoesNotResurrectTheActiveCardButCompletionStillAppears() {
+    val deadline = ShadowSystem.currentTimeMillis() + 2_000L
+    RestTimerController.start(context, deadline.toDouble(), copy)
+    notifications.notify(RestTimerController.ACTIVE_ID, RestTimerController.activeNotification(context))
+    notifications.cancel(RestTimerController.ACTIVE_ID)
+
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+    RestTimerController.refreshActiveNotification(context, deadline)
+
+    assertNull(shadowOf(notifications).getNotification(RestTimerController.ACTIVE_ID))
+    assertEquals(deadline, RestTimerController.deadline(context))
+
+    ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+    RestTimerController.complete(context, deadline)
+
+    assertNotNull(shadowOf(notifications).getNotification(RestTimerController.COMPLETE_ID))
   }
 
   @Test

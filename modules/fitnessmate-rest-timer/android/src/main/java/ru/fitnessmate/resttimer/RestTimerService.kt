@@ -20,7 +20,10 @@ class RestTimerService : Service() {
       } else {
         val remaining = endsAt - System.currentTimeMillis()
         if (remaining <= 0) RestTimerController.complete(this@RestTimerService, endsAt)
-        else handler.postDelayed(this, minOf(remaining, 1000L))
+        else {
+          RestTimerController.refreshActiveNotification(this@RestTimerService, endsAt)
+          handler.postDelayed(this, minOf(remaining, 1000L))
+        }
       }
     }
   }

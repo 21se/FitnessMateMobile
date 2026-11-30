@@ -2,6 +2,7 @@ package ru.fitnessmate.resttimer
 
 import android.Manifest
 import android.app.Application
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
@@ -61,6 +62,8 @@ class RestTimerServiceTest {
       assertEquals(Service.START_STICKY, result)
       assertEquals(RestTimerController.ACTIVE_ID, shadowOf(service).lastForegroundNotificationId)
       assertEquals(deadline, shadowOf(service).lastForegroundNotification.`when`)
+      assertEquals("00:03", shadowOf(service).lastForegroundNotification.extras
+        .getCharSequence(Notification.EXTRA_TITLE))
       assertNotNull(wakeLock)
       assertTrue(wakeLock.isHeld)
 
@@ -79,6 +82,40 @@ class RestTimerServiceTest {
       assertNull(shadowOf(notifications).getNotification(RestTimerController.ACTIVE_ID))
     } finally {
       if (!destroyed) controller.destroy()
+    }
+  }
+
+  @Test
+  fun handlerUpdatesTheVisibleTitleEachSecondWithoutRestoringADismissedCard() {
+    val deadline = ShadowSystem.currentTimeMillis() + 4_000L
+    RestTimerController.start(context, deadline.toDouble(), copy)
+    val controller = Robolectric.buildService(RestTimerService::class.java).create()
+    val service = controller.get()
+
+    try {
+      service.onStartCommand(Intent(context, RestTimerService::class.java), 0, 1)
+      // Model the platform's initial foreground notification registration in the host harness.
+      notifications.notify(RestTimerController.ACTIVE_ID, shadowOf(service).lastForegroundNotification)
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+      val updated = shadowOf(notifications).getNotification(RestTimerController.ACTIVE_ID)
+      assertEquals("00:03", updated.extras.getCharSequence(Notification.EXTRA_TITLE))
+      assertEquals("Synthetic rest timer", updated.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+      assertEquals(deadline, RestTimerController.deadline(context))
+      assertTrue(updated.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+
+      notifications.cancel(RestTimerController.ACTIVE_ID)
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+
+      assertNull(shadowOf(notifications).getNotification(RestTimerController.ACTIVE_ID))
+      assertEquals(deadline, RestTimerController.deadline(context))
+
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2))
+
+      assertNotNull(shadowOf(notifications).getNotification(RestTimerController.COMPLETE_ID))
+      assertEquals(0L, RestTimerController.deadline(context))
+    } finally {
+      controller.destroy()
     }
   }
 

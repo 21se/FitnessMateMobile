@@ -12,6 +12,7 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
 import android.os.Bundle
+import java.util.Locale
 
 internal object RestTimerController {
   const val DEADLINE_KEY = "endsAt"
@@ -116,6 +117,9 @@ internal object RestTimerController {
   fun activeNotification(context: Context): Notification {
     configureChannels(context)
     val prefs = preferences(context)
+    val endsAt = deadline(context)
+    val remainingSeconds = ((endsAt - System.currentTimeMillis()).coerceAtLeast(0L) + 999L) / 1000L
+    val countdown = String.format(Locale.ROOT, "%02d:%02d", remainingSeconds / 60, remainingSeconds % 60)
     val stopIntent = PendingIntent.getBroadcast(
       context, COMPLETE_ID, Intent(context, RestTimerReceiver::class.java).setAction(STOP),
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -124,23 +128,42 @@ internal object RestTimerController {
       // Documented API 36.1 key; older Android versions safely ignore it.
       putBoolean("android.requestPromotedOngoing", true)
       putString("fitnessmate.kind", "restTimerActive")
-      putLong("fitnessmate.endsAt", deadline(context))
+      putLong("fitnessmate.endsAt", endsAt)
     }
-    return builder(context, ACTIVE_CHANNEL)
-      .setContentTitle(prefs.getString("title", "Rest timer"))
+    val notification = builder(context, ACTIVE_CHANNEL)
+      .setContentTitle(countdown)
+      .setSubText(prefs.getString("title", "Rest timer"))
       .setContentText(prefs.getString("until", ""))
       .setCategory(Notification.CATEGORY_STOPWATCH)
-      .setWhen(deadline(context))
-      .setShowWhen(true)
-      .setUsesChronometer(true)
-      .setChronometerCountDown(true)
+      .setWhen(endsAt)
+      .setShowWhen(false)
+      .setUsesChronometer(false)
       .setOngoing(Build.VERSION.SDK_INT >= 36)
       .setOnlyAlertOnce(true)
       .setVisibility(Notification.VISIBILITY_PUBLIC)
       .setContentIntent(openApp(context))
       .addAction(Notification.Action.Builder(null, prefs.getString("stop", "Stop"), stopIntent).build())
       .addExtras(extras)
-      .build()
+    if (Build.VERSION.SDK_INT >= 36) {
+      // Preserve the Live Updates chip countdown without duplicating it in the card header.
+      notification.setShortCriticalText(countdown)
+    }
+    return notification.build()
+  }
+
+  @Synchronized
+  fun refreshActiveNotification(context: Context, expectedDeadline: Long) {
+    if (deadline(context) != expectedDeadline || expectedDeadline <= System.currentTimeMillis()) return
+    val notifications = manager(context)
+    // A periodic title update must not bring back a card the user dismissed.
+    val current = notifications.activeNotifications.firstOrNull {
+      it.id == ACTIVE_ID && it.tag == null
+    } ?: return
+    val updated = activeNotification(context)
+    if (current.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() !=
+      updated.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()) {
+      notifications.notify(ACTIVE_ID, updated)
+    }
   }
 
   private fun builder(context: Context, channel: String): Notification.Builder {

@@ -42,7 +42,7 @@ class RestTimerDeviceTest {
   private lateinit var notifications: NotificationManager
   private val copy = mapOf(
     "title" to "Synthetic rest timer",
-    "until" to "Two second isolated test",
+    "until" to "Four second isolated test",
     "complete" to "Synthetic rest complete",
     "stop" to "Stop synthetic rest"
   )
@@ -71,31 +71,48 @@ class RestTimerDeviceTest {
     ActivityScenario.launch(RestTimerTestActivity::class.java).use { scenario ->
       var deadline = 0L
       scenario.onActivity { activity ->
-        deadline = System.currentTimeMillis() + 2_000L
+        deadline = System.currentTimeMillis() + 4_000L
         RestTimerController.start(activity, deadline.toDouble(), copy)
       }
 
       val active = awaitNotification(RestTimerController.ACTIVE_ID).notification
       assertEquals(deadline, active.`when`)
-      assertTrue(active.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
-      assertTrue(active.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+      assertFalse(active.extras.getBoolean(Notification.EXTRA_SHOW_WHEN))
+      assertFalse(active.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+      assertFalse(active.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+      val initialTitle = active.extras.getCharSequence(Notification.EXTRA_TITLE).toString()
+      assertTrue("Countdown is the main notification title", initialTitle.matches(Regex("00:0[1-4]")))
+      assertEquals("Synthetic rest timer", active.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
       assertTrue(active.extras.getBoolean("android.requestPromotedOngoing"))
       if (Build.VERSION.SDK_INT >= 36) {
         assertTrue(active.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        assertEquals(initialTitle, active.shortCriticalText)
         Log.i(
           "FitnessMateRestTimerTest",
           "canPostPromoted=${notifications.canPostPromotedNotifications()} " +
             "promoted=${active.flags and Notification.FLAG_PROMOTED_ONGOING != 0}"
         )
-      InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
-        putString("stream", "Live Updates: allowed=${notifications.canPostPromotedNotifications()}, " +
-          "promoted=${active.flags and Notification.FLAG_PROMOTED_ONGOING != 0}\n")
-      })
+        InstrumentationRegistry.getInstrumentation().sendStatus(2, Bundle().apply {
+          putString("stream", "Live Updates: allowed=${notifications.canPostPromotedNotifications()}, " +
+            "promoted=${active.flags and Notification.FLAG_PROMOTED_ONGOING != 0}\n")
+        })
         assertTrue("Active countdown has promotable characteristics", active.hasPromotableCharacteristics())
       }
       assertEquals(deadline, active.extras.getLong("fitnessmate.endsAt"))
       assertEquals(Notification.VISIBILITY_PUBLIC, active.visibility)
       assertEquals(Notification.CATEGORY_STOPWATCH, active.category)
+
+      awaitCondition("notification title counts down without JavaScript", 2_500L) {
+        notifications.activeNotifications.find { it.id == RestTimerController.ACTIVE_ID }
+          ?.notification?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+          ?.let { it != initialTitle && it.matches(Regex("00:0[1-4]")) } == true
+      }
+      val refreshed = awaitNotification(RestTimerController.ACTIVE_ID).notification
+      assertEquals("Synthetic rest timer", refreshed.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+      if (Build.VERSION.SDK_INT >= 36) {
+        assertEquals(refreshed.extras.getCharSequence(Notification.EXTRA_TITLE).toString(),
+          refreshed.shortCriticalText)
+      }
 
       val complete = awaitNotification(RestTimerController.COMPLETE_ID, 6_000L).notification
       assertEquals("restTimerComplete", complete.extras.getString("fitnessmate.kind"))
