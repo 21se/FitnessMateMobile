@@ -29,13 +29,60 @@ export function targetIndexForDrag(
     return from;
   }
 
-  let target = 0;
+  const source = layouts[from];
+  const sourceCenter = source.y + source.height / 2;
+  let target = from;
 
-  for (const [index, layout] of layouts.entries()) {
-    if (translatedCenterY >= layout.y + layout.height / 2) {
-      target = index;
+  if (translatedCenterY > sourceCenter) {
+    const draggedBottom = translatedCenterY + source.height / 2;
+
+    for (let index = from + 1; index < layouts.length; index += 1) {
+      if (draggedBottom >= layouts[index].y + layouts[index].height / 2) {
+        target = index;
+      }
+    }
+  } else {
+    const draggedTop = translatedCenterY - source.height / 2;
+
+    for (let index = from - 1; index >= 0; index -= 1) {
+      if (draggedTop <= layouts[index].y + layouts[index].height / 2) {
+        target = index;
+      }
     }
   }
 
   return Math.max(0, Math.min(layouts.length - 1, target));
+}
+
+/** Positions are resolved from the frozen layout, never from animated preview coordinates. */
+export function offsetForReorder(
+  index: number,
+  from: number,
+  to: number,
+  layouts: readonly TItemLayout[],
+): number {
+  const source = layouts[from];
+  const destination = layouts[to];
+
+  if (!source || !destination || from === to) {
+    return 0;
+  }
+
+  if (index === from) {
+    return to < from
+      ? destination.y - source.y
+      : destination.y + destination.height - source.y - source.height;
+  }
+
+  if (from < to && index > from && index <= to) {
+    return source.y - layouts[from + 1].y;
+  }
+
+  if (from > to && index >= to && index < from) {
+    const gap = source.y - layouts[from - 1].y - layouts[from - 1].height;
+
+    return source.height + gap;
+  }
+
+  return 0;
 }

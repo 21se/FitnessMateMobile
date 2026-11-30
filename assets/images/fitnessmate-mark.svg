@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1254 1254">
+  <!-- Native monochrome mark: smooth paths keep the small status-bar icon legible. -->
+  <g fill="#fff" transform="translate(62.7 62.7) scale(.9)">
+    <path d="M536 270H823C930 270 930 426 823 426H536C506 426 481 451 481 480V516H695C785 516 785 646 695 646H478V889C478 992 325 992 325 889V480C325 364 420 270 536 270Z"/>
+    <path d="M540 922V844C540 733 707 733 707 844V922M707 844V790C707 655 889 655 889 790V922" fill="none" stroke="#fff" stroke-width="86" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

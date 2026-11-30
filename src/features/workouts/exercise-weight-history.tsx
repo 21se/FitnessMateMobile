@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { workoutRepository } from '@/database/repositories/workout-repository';
 import type { TExerciseWeightHistory, TWorkoutExercise } from '@/domain/workouts/types';
 import { fromCanonicalKg, getWeightUnitTranslationKey } from '@/domain/units/weight';
@@ -50,33 +50,33 @@ export function ExerciseWeightHistory({ exercise }: { exercise: TWorkoutExercise
   }
 
   return (
-    <View style={styles.container}>
-      <View style={styles.weights}>
-        {history.map((item) => (
-          <View
-            key={item.weightKg}
-            style={[
-              styles.weight,
-              { backgroundColor: colors.background, borderColor: colors.border },
-            ]}
-          >
-            <Text style={[styles.value, { color: colors.text }]}>
-              {fromCanonicalKg(item.weightKg, unit)} {t(getWeightUnitTranslationKey(unit))}
-            </Text>
-            <Text style={[styles.count, { color: colors.textMuted }]}>
-              {t('workout.historyMaxReps', { count: item.maxRepetitions })}
-            </Text>
-          </View>
-        ))}
-      </View>
-    </View>
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.weights}
+    >
+      {history.map((item) => (
+        <View
+          key={item.weightKg}
+          accessible
+          accessibilityLabel={`${fromCanonicalKg(item.weightKg, unit)} ${t(getWeightUnitTranslationKey(unit))}, ${t('workout.historyMaxReps', { count: item.maxRepetitions })}`}
+          style={[
+            styles.weight,
+            { backgroundColor: colors.background, borderColor: colors.border },
+          ]}
+        >
+          <Text style={[styles.value, { color: colors.text }]}>
+            {fromCanonicalKg(item.weightKg, unit)} {t(getWeightUnitTranslationKey(unit))} (
+            {item.maxRepetitions})
+          </Text>
+        </View>
+      ))}
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { gap: 7 },
-  weights: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  weight: { borderRadius: 10, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 6, gap: 2 },
-  value: { fontSize: 13, fontWeight: '700' },
-  count: { fontSize: 11 },
+  weights: { flexDirection: 'row', gap: 6 },
+  weight: { borderRadius: 8, borderWidth: 1, paddingHorizontal: 8, paddingVertical: 5 },
+  value: { fontSize: 12, fontWeight: '700' },
 });

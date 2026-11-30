@@ -38,6 +38,7 @@ export function useActiveWorkout() {
         .catch((cause) => setError(String(cause)));
     }
   }, []);
+  const waitForPendingSaves = useCallback(() => saveQueue.current, []);
   const addExercise = (exercise: TExercise, displayName: string) => {
     if (!workout) {
       return;
@@ -58,5 +59,5 @@ export function useActiveWorkout() {
     });
   };
 
-  return { workout, setWorkout, exercises, loading, error, addExercise };
+  return { workout, setWorkout, exercises, loading, error, addExercise, waitForPendingSaves };
 }

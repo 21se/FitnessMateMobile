@@ -27,6 +27,13 @@ export function ProgramsScreen() {
         actionLabel={t('settings.title')}
         onAction={() => router.push('/settings')}
       />
+      <View style={styles.tools}>
+        <Button
+          variant="secondary"
+          label={t('plateCalculator.title')}
+          onPress={() => router.push('/plate-calculator')}
+        />
+      </View>
       {isLoading && items.length === 0 ? (
         <ActivityIndicator style={styles.loader} color={colors.primary} />
       ) : null}
@@ -76,4 +83,5 @@ const styles = StyleSheet.create({
   list: { padding: 20, paddingBottom: 100 },
   floating: { position: 'absolute', right: 20, bottom: 18 },
   error: { paddingHorizontal: 20, gap: 8 },
+  tools: { paddingHorizontal: 20, paddingBottom: 12 },
 });

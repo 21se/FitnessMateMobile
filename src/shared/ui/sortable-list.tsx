@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import { Gesture, type GestureType } from 'react-native-gesture-handler';
 import Animated, {
@@ -8,7 +8,12 @@ import Animated, {
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
-import { moveItem, targetIndexForDrag, type TItemLayout } from '@/shared/lib/reorder';
+import {
+  moveItem,
+  offsetForReorder,
+  targetIndexForDrag,
+  type TItemLayout,
+} from '@/shared/lib/reorder';
 
 export type TSortableDragGesture = GestureType;
 
@@ -22,6 +27,17 @@ type TProps<T> = {
   gap?: number;
 };
 
+type TDragState = {
+  key: string;
+  from: number;
+  to: number;
+  layouts: TItemLayout[];
+  settling: boolean;
+  committed: boolean;
+};
+
+const spring = { damping: 26, stiffness: 260, overshootClamping: true };
+
 export function SortableList<T>({
   data,
   keyExtractor,
@@ -31,97 +47,126 @@ export function SortableList<T>({
   disabled = false,
   gap = 14,
 }: TProps<T>) {
-  const layouts = useRef<TItemLayout[]>([]);
-  const previewRef = useRef<readonly T[]>(data);
-  const sourceIndex = useRef(0);
-  const targetIndex = useRef(0);
-  const startCenterY = useRef(0);
-  const activeKey = useRef<string | null>(null);
-  const [previewData, setPreviewData] = useState<readonly T[]>(data);
+  const layouts = useRef(new Map<string, TItemLayout>());
+  const dragRef = useRef<TDragState | null>(null);
+  const [drag, setDrag] = useState<TDragState | null>(null);
+  const [settlingLayout, setSettlingLayout] = useState(false);
+  const [visibleData, setVisibleData] = useState(data);
 
   useEffect(() => {
-    if (activeKey.current === null) {
-      previewRef.current = data;
-      setPreviewData(data);
+    if (dragRef.current === null) {
+      setVisibleData(data);
     }
   }, [data]);
 
-  const beginDrag = useCallback((key: string, index: number) => {
-    const layout = layouts.current[index];
+  const beginDrag = useCallback(
+    (key: string, index: number) => {
+      if (dragRef.current) {
+        return;
+      }
 
-    if (!layout) {
+      const snapshot = visibleData.map((item) => layouts.current.get(keyExtractor(item)));
+
+      if (snapshot.some((layout) => !layout)) {
+        return;
+      }
+
+      const next: TDragState = {
+        key,
+        from: index,
+        to: index,
+        layouts: snapshot as TItemLayout[],
+        settling: false,
+        committed: true,
+      };
+      dragRef.current = next;
+      setDrag(next);
+    },
+    [visibleData, keyExtractor],
+  );
+
+  const updateDrag = useCallback((key: string, translationY: number) => {
+    const current = dragRef.current;
+
+    if (!current || current.key !== key || current.settling) {
       return;
     }
 
-    activeKey.current = key;
-    sourceIndex.current = index;
-    targetIndex.current = index;
-    startCenterY.current = layout.y + layout.height / 2;
+    const source = current.layouts[current.from];
+    const to = targetIndexForDrag(
+      current.from,
+      source.y + source.height / 2 + translationY,
+      current.layouts,
+    );
+
+    if (to !== current.to) {
+      const next = { ...current, to };
+      dragRef.current = next;
+      setDrag(next);
+    }
   }, []);
 
-  const updateDrag = useCallback(
-    (key: string, translationY: number) => {
-      if (activeKey.current !== key) {
-        return;
-      }
+  const releaseDrag = useCallback((key: string, committed: boolean) => {
+    const current = dragRef.current;
 
-      const currentIndex = previewRef.current.findIndex((item) => keyExtractor(item) === key);
-
-      if (currentIndex < 0) {
-        return;
-      }
-
-      const nextIndex = targetIndexForDrag(
-        currentIndex,
-        startCenterY.current + translationY,
-        layouts.current,
-      );
-
-      if (nextIndex === currentIndex) {
-        return;
-      }
-
-      const next = moveItem(previewRef.current, currentIndex, nextIndex);
-      previewRef.current = next;
-      targetIndex.current = nextIndex;
-      setPreviewData(next);
-    },
-    [keyExtractor],
-  );
+    if (current?.key === key) {
+      const next = {
+        ...current,
+        to: committed ? current.to : current.from,
+        settling: true,
+        committed,
+      };
+      dragRef.current = next;
+      setDrag(next);
+    }
+  }, []);
 
   const finishDrag = useCallback(
     (key: string) => {
-      if (activeKey.current !== key) {
+      const current = dragRef.current;
+
+      if (!current || current.key !== key) {
         return;
       }
 
-      const from = sourceIndex.current;
-      const to = targetIndex.current;
-      activeKey.current = null;
+      dragRef.current = null;
+      setSettlingLayout(true);
+      setDrag(null);
 
-      if (from !== to) {
-        onReorder(from, to);
+      if (current.committed && current.from !== current.to) {
+        // Commit the settled preview locally even if the parent saves asynchronously.
+        // Its later acknowledgement then keeps the same native row coordinates.
+        setVisibleData(moveItem(visibleData, current.from, current.to));
+        onReorder(current.from, current.to);
       }
+
+      // Re-enable normal layout transitions after the transformed preview becomes native order.
+      requestAnimationFrame(() => setSettlingLayout(false));
     },
-    [onReorder],
+    [onReorder, visibleData],
   );
 
   return (
     <View style={{ gap }}>
-      {previewData.map((item, index) => {
+      {visibleData.map((item, index) => {
         const key = keyExtractor(item);
+        const offset = drag ? offsetForReorder(index, drag.from, drag.to, drag.layouts) : 0;
 
         return (
           <SortableRow
             accessibilityHint={accessibilityHint}
             disabled={disabled}
+            dragging={drag !== null}
+            active={drag?.key === key}
+            settling={drag?.settling ?? false}
+            animateLayout={drag === null && !settlingLayout}
+            offset={offset}
             key={key}
             testID={`sortable-item-${key}`}
-            onLayout={(layout) => {
-              layouts.current[index] = layout;
-            }}
+            onLayout={(layout) => layouts.current.set(key, layout)}
             onDragStart={() => beginDrag(key, index)}
             onDrag={(translationY) => updateDrag(key, translationY)}
+            onRelease={(committed) => releaseDrag(key, committed)}
             onDrop={() => finishDrag(key)}
             renderItem={(dragGesture) => renderItem(item, index, dragGesture)}
           />
@@ -134,8 +179,14 @@ export function SortableList<T>({
 function SortableRow({
   accessibilityHint,
   disabled,
+  dragging,
+  active,
+  settling,
+  animateLayout,
+  offset,
   onDrag,
   onDragStart,
+  onRelease,
   onDrop,
   onLayout,
   renderItem,
@@ -143,47 +194,88 @@ function SortableRow({
 }: {
   accessibilityHint: string;
   disabled: boolean;
+  dragging: boolean;
+  active: boolean;
+  settling: boolean;
+  animateLayout: boolean;
+  offset: number;
   onDrag: (translationY: number) => void;
   onDragStart: () => void;
+  onRelease: (committed: boolean) => void;
   onDrop: () => void;
   onLayout: (layout: TItemLayout) => void;
   renderItem: (dragGesture: TSortableDragGesture) => ReactNode;
   testID: string;
 }) {
   const translateY = useSharedValue(0);
+  const previewY = useSharedValue(0);
   const isActive = useSharedValue(false);
+  const dropCallback = useRef(onDrop);
+
+  useLayoutEffect(() => {
+    dropCallback.current = onDrop;
+  }, [onDrop]);
+  const notifyDrop = useCallback(() => dropCallback.current(), []);
+
+  useLayoutEffect(() => {
+    if (!dragging) {
+      // Native order and preview transforms settle in the same commit after drop.
+      translateY.set(0);
+      previewY.set(0);
+      isActive.set(false);
+    } else if (!active) {
+      previewY.set(withSpring(offset, spring));
+    } else {
+      isActive.set(true);
+
+      if (settling) {
+        translateY.set(
+          withSpring(offset, spring, (finished) => {
+            if (finished) {
+              runOnJS(notifyDrop)();
+            }
+          }),
+        );
+      }
+    }
+  }, [active, dragging, isActive, notifyDrop, offset, previewY, settling, translateY]);
 
   const gesture = Gesture.Pan()
+    .withTestId(testID)
     .enabled(!disabled)
+    .maxPointers(1)
     .activateAfterLongPress(350)
     .onStart(() => {
-      isActive.value = true;
       runOnJS(onDragStart)();
     })
     .onUpdate((event) => {
-      translateY.value = event.translationY;
+      translateY.set(event.translationY);
       runOnJS(onDrag)(event.translationY);
     })
-    .onFinalize(() => {
-      runOnJS(onDrop)();
-      translateY.value = withSpring(0, { damping: 18, stiffness: 220 });
-      isActive.value = false;
+    .onEnd((_event, success) => {
+      if (success) {
+        runOnJS(onRelease)(true);
+      }
+    })
+    .onFinalize((_event, success) => {
+      if (!success) {
+        runOnJS(onRelease)(false);
+      }
     });
 
   const animatedStyle = useAnimatedStyle(() => ({
-    opacity: isActive.value ? 0.94 : 1,
-    transform: [{ scale: isActive.value ? 1.015 : 1 }, { translateY: translateY.value }],
-    zIndex: isActive.value ? 10 : 0,
+    opacity: isActive.get() ? 0.96 : 1,
+    transform: [{ translateY: isActive.get() ? translateY.get() : previewY.get() }],
+    zIndex: isActive.get() ? 10 : 0,
+    elevation: isActive.get() ? 6 : 0,
   }));
 
-  const measure = (event: LayoutChangeEvent) => {
-    onLayout(event.nativeEvent.layout);
-  };
+  const measure = (event: LayoutChangeEvent) => onLayout(event.nativeEvent.layout);
 
   return (
     <Animated.View
       accessibilityHint={accessibilityHint}
-      layout={LinearTransition.duration(180)}
+      layout={animateLayout ? LinearTransition.duration(180) : undefined}
       onLayout={measure}
       style={[styles.row, animatedStyle]}
       testID={testID}
@@ -193,8 +285,4 @@ function SortableRow({
   );
 }
 
-const styles = StyleSheet.create({
-  row: {
-    position: 'relative',
-  },
-});
+const styles = StyleSheet.create({ row: { position: 'relative' } });

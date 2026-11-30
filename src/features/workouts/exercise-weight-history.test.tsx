@@ -34,7 +34,7 @@ describe('ExerciseWeightHistory', () => {
       .mocked(workoutRepository.getExerciseWeightHistory)
       .mockResolvedValue([{ weightKg: 40, maxRepetitions: 2 }]);
     const view = await render(<ExerciseWeightHistory exercise={exercise} />);
-    await waitFor(() => expect(view.getByText('88.18 lb')).toBeTruthy());
+    await waitFor(() => expect(view.getByText('88.18 lb (2)')).toBeTruthy());
   });
 
   it('shows the best single-set repetitions for each weight in repository order', async () => {
@@ -43,9 +43,10 @@ describe('ExerciseWeightHistory', () => {
       { weightKg: 50, maxRepetitions: 3 },
     ]);
     const view = await render(<ExerciseWeightHistory exercise={exercise} />);
-    await waitFor(() => expect(view.getByText('40 kg')).toBeTruthy());
-    expect(view.getByText('Max. 1 rep')).toBeTruthy();
-    expect(view.getByText('Max. 3 reps')).toBeTruthy();
+    await waitFor(() => expect(view.getByText('40 kg (1)')).toBeTruthy());
+    expect(view.getByText('50 kg (3)')).toBeTruthy();
+    expect(view.getByLabelText('40 kg, Max. 1 rep')).toBeTruthy();
+    expect(view.getByLabelText('50 kg, Max. 3 reps')).toBeTruthy();
     expect(view.getAllByText(/\d+ kg/).map((item) => item.props.children[0])).toEqual([40, 50]);
     expect(workoutRepository.getExerciseWeightHistory).toHaveBeenCalledWith({
       sourceExerciseId: 'squat',
@@ -71,6 +72,7 @@ describe('ExerciseWeightHistory', () => {
       .mocked(workoutRepository.getExerciseWeightHistory)
       .mockResolvedValue([{ weightKg: 50, maxRepetitions: count }]);
     const view = await render(<ExerciseWeightHistory exercise={exercise} />);
-    await waitFor(() => expect(view.getByText(label)).toBeTruthy());
+    await waitFor(() => expect(view.getByText(`50 кг (${count})`)).toBeTruthy());
+    expect(view.getByLabelText(`50 кг, ${label}`)).toBeTruthy();
   });
 });
