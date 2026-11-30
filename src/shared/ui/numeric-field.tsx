@@ -6,9 +6,16 @@ type TProps = {
   value: number;
   onValueChange: (value: number) => void;
   integer?: boolean;
+  accessibilityLabel?: string;
 };
 
-export function NumericField({ label, value, onValueChange, integer = false }: TProps) {
+export function NumericField({
+  label,
+  value,
+  onValueChange,
+  integer = false,
+  accessibilityLabel,
+}: TProps) {
   const [text, setText] = useState(formatNumber(value));
   const isEditing = useRef(false);
 
@@ -38,6 +45,7 @@ export function NumericField({ label, value, onValueChange, integer = false }: T
   return (
     <TextField
       label={label}
+      accessibilityLabel={accessibilityLabel ?? label}
       keyboardType={integer ? 'number-pad' : 'decimal-pad'}
       value={text}
       onBlur={() => {
